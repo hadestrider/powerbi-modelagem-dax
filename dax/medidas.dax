@@ -1,0 +1,168 @@
+// ============================================================================
+// Medidas DAX — modelo de vendas (exemplo)
+// ----------------------------------------------------------------------------
+// Boas práticas aplicadas:
+//   * DIVIDE em vez de "/" (trata divisão por zero sem erro);
+//   * VAR para legibilidade, reuso e performance;
+//   * medidas (não colunas calculadas) para agregações;
+//   * dim_tempo marcada como tabela de datas (inteligência de tempo);
+//   * receita considera apenas vendas "concluida" — ajuste à sua regra.
+// Cole cada medida em uma tabela dedicada chamada _Medidas.
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// Receita líquida: soma do valor líquido das vendas concluídas.
+// ----------------------------------------------------------------------------
+Receita Líquida =
+CALCULATE (
+    SUM ( fato_vendas[valor_liquido] ),
+    fato_vendas[status] = "concluida"
+)
+
+
+// ----------------------------------------------------------------------------
+// Quantidade vendida (itens), apenas vendas concluídas.
+// ----------------------------------------------------------------------------
+Quantidade Vendida =
+CALCULATE (
+    SUM ( fato_vendas[quantidade] ),
+    fato_vendas[status] = "concluida"
+)
+
+
+// ----------------------------------------------------------------------------
+// Número de vendas (itens de venda distintos no grão da fato).
+// Se o grão for item e existir id_pedido, conte DISTINCTCOUNT do pedido.
+// ----------------------------------------------------------------------------
+Número de Vendas =
+CALCULATE (
+    COUNTROWS ( fato_vendas ),
+    fato_vendas[status] = "concluida"
+)
+
+
+// ----------------------------------------------------------------------------
+// Ticket médio: receita por venda. DIVIDE evita erro com zero vendas.
+// ----------------------------------------------------------------------------
+Ticket Médio =
+DIVIDE ( [Receita Líquida], [Número de Vendas] )
+
+
+// ----------------------------------------------------------------------------
+// Clientes ativos: clientes distintos com compra concluída no contexto.
+// ----------------------------------------------------------------------------
+Clientes Ativos =
+CALCULATE (
+    DISTINCTCOUNT ( fato_vendas[id_cliente] ),
+    fato_vendas[status] = "concluida"
+)
+
+
+// ----------------------------------------------------------------------------
+// Receita no mês até a data (MTD) e no ano até a data (YTD).
+// Requer dim_tempo como tabela de datas e relacionamento ativo com a fato.
+// ----------------------------------------------------------------------------
+Receita MTD =
+CALCULATE (
+    [Receita Líquida],
+    DATESMTD ( dim_tempo[data] )
+)
+
+Receita YTD =
+CALCULATE (
+    [Receita Líquida],
+    DATESYTD ( dim_tempo[data] )
+)
+
+
+// ----------------------------------------------------------------------------
+// Receita do mesmo período do ano anterior (base do YoY).
+// ----------------------------------------------------------------------------
+Receita Ano Anterior =
+CALCULATE (
+    [Receita Líquida],
+    SAMEPERIODLASTYEAR ( dim_tempo[data] )
+)
+
+
+// ----------------------------------------------------------------------------
+// Variação YoY absoluta e percentual (formate a % como percentual).
+// ----------------------------------------------------------------------------
+Variação YoY =
+VAR ReceitaAtual = [Receita Líquida]
+VAR ReceitaAnterior = [Receita Ano Anterior]
+RETURN
+    ReceitaAtual - ReceitaAnterior
+
+Variação YoY % =
+DIVIDE ( [Variação YoY], [Receita Ano Anterior] )
+
+
+// ----------------------------------------------------------------------------
+// Participação %: receita do contexto atual sobre o total geral.
+// ALL remove os filtros das dimensões indicadas; ajuste conforme o visual
+// (ex.: participação da categoria dentro do total, da loja na região etc.).
+// ----------------------------------------------------------------------------
+Participação % =
+VAR ReceitaContexto = [Receita Líquida]
+VAR ReceitaTotal =
+    CALCULATE (
+        [Receita Líquida],
+        ALL ( dim_produto ),
+        ALL ( dim_loja ),
+        ALL ( dim_cliente )
+        // dim_tempo fica de fora: a participação respeita o período filtrado.
+    )
+RETURN
+    DIVIDE ( ReceitaContexto, ReceitaTotal )
+
+
+// ----------------------------------------------------------------------------
+// Ranking de produtos por receita (1 = maior receita).
+// Use em visuais com dim_produto[nome] ou [categoria] nas linhas.
+// ----------------------------------------------------------------------------
+Ranking Produto =
+RANKX (
+    ALL ( dim_produto[nome] ),
+    [Receita Líquida],
+    ,
+    DESC,
+    DENSE
+)
+
+
+// ----------------------------------------------------------------------------
+// Meta vs. realizado.
+// fato_meta_mensal tem grão mês × loja; a medida soma a meta no contexto
+// filtrado. Garanta o relacionamento/filtro por ano_mes e loja no modelo.
+// ----------------------------------------------------------------------------
+Meta Receita =
+SUM ( fato_meta_mensal[meta_receita] )
+
+Atingimento Meta % =
+DIVIDE ( [Receita Líquida], [Meta Receita] )
+
+Diferença para Meta =
+VAR Receita = [Receita Líquida]
+VAR Meta = [Meta Receita]
+RETURN
+    IF ( NOT ISBLANK ( Meta ), Receita - Meta )
+
+
+// ----------------------------------------------------------------------------
+// Percentual de desconto médio ponderado (desconto sobre o valor bruto).
+// ----------------------------------------------------------------------------
+Desconto Médio % =
+VAR ValorBruto =
+    CALCULATE (
+        SUM ( fato_vendas[valor_bruto] ),
+        fato_vendas[status] = "concluida"
+    )
+VAR ValorDesconto =
+    CALCULATE (
+        SUM ( fato_vendas[valor_desconto] ),
+        fato_vendas[status] = "concluida"
+    )
+RETURN
+    DIVIDE ( ValorDesconto, ValorBruto )
